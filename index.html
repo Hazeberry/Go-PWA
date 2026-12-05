@@ -3208,7 +3208,7 @@ function pass() {
 }
 
 function resetGame() {
-
+  kiTrainingAbschliessen();
   cleanupWorker();
   state.workerDead = false;
   state.workerDeadReason = null;
@@ -3249,7 +3249,7 @@ function resolveLifeAndDeath() {
     if (color) state.captures[color === 1 ? 2 : 1]++;
   }
   if (state.deadStones.size) {
-    state.log.push(`! ${state.deadStones.size} tote Steine entfernt`);
+    state.log.push(`! ${state.deadStones.size} tote Steine entfernt (antippen zum Ändern)`);
     drawStateToCache();
   }
 }
@@ -3315,15 +3315,45 @@ function endstandAnzeigen() {
   document.getElementById('territory-panel').style.display = 'flex';
 }
 
+function kiTrainingAbschliessen() {
+  if (!globalThis.policyNet || policyNet._trained || !state.gameOver) return;
+  policyNet._trained = true;
+  const _a = finalAreaScore(), _ac = state.aiColor;
+  const _ai = _ac===1 ? _a[1] : _a[2]+KOMI, _op = _ac===1 ? _a[2]+KOMI : _a[1];
+  policyNet.trainGame(_ai > _op ? 1 : -1);
+}
+
 function showFinalScore() {
   endstandAnzeigen();
+  if (!zaehlPhase()) kiTrainingAbschliessen();
+}
 
-  if (globalThis.policyNet && !policyNet._trained) {
-    policyNet._trained = true;
-    const _a = finalAreaScore(), _ac = state.aiColor;
-    const _ai = _ac===1 ? _a[1] : _a[2]+KOMI, _op = _ac===1 ? _a[2]+KOMI : _a[1];
-    policyNet.trainGame(_ai > _op ? 1 : -1);
-  }
+function zaehlPhase() {
+  return state.gameOver && !state.resignedBy && state.consecutivePasses >= 2;
+}
+
+function toteKetteUmschalten(i) {
+  if (state.board[i]) {
+    const farbe = state.board[i];
+    const {group} = floodFill(state.board, i);
+    for (const g of group) {
+      state.deadStones.add(g); state.deadFarben.set(g, farbe); state.board[g] = 0;
+    }
+    state.captures[farbe === 1 ? 2 : 1] += group.length;
+  } else if (state.deadFarben.has(i)) {
+    const farbe = state.deadFarben.get(i);
+    const gruppe = [i], gesehen = new Set([i]);
+    for (let k = 0; k < gruppe.length; k++)
+      for (const n of NEIGHBORS[gruppe[k]])
+        if (!gesehen.has(n) && state.deadFarben.get(n) === farbe && !state.board[n]) { gesehen.add(n); gruppe.push(n); }
+    for (const g of gruppe) {
+      state.board[g] = farbe; state.deadStones.delete(g); state.deadFarben.delete(g);
+    }
+    state.captures[farbe === 1 ? 2 : 1] -= gruppe.length;
+  } else return false;
+  showFinalScore();
+  drawStateToCache();
+  return true;
 }
 
 function applyAIResult(result, reqId, netInp, netPriors, netHidden) {
@@ -4008,7 +4038,7 @@ function updateUI(msg='') {
   elStone.className=isB?'black':'white'; elLabel.textContent=isB?'Schwarz':'Weiß';
   elCapB.textContent=state.captures[1]; elCapW.textContent=state.captures[2];
 
-  elMsg.textContent=state.gameOver?(msg||'Spiel beendet'):(msg||'–');
+  elMsg.textContent=state.gameOver?(msg||(zaehlPhase()?'Spiel beendet · tote Steine antippen zum Ändern':'Spiel beendet')):(msg||'–');
 
   elLog.textContent = '';
   for (const l of state.log.slice(-40)) {
@@ -4045,6 +4075,15 @@ function commitMove(col,row){
 }
 
 canvas.addEventListener('pointerup', e => {
+  if(zaehlPhase()){
+    if(e.pointerType==='mouse'&&e.button!==0)return;
+    const p=eventToBoard(e, e.pointerType!=='mouse'?0.68:0.48);
+    if(p&&toteKetteUmschalten(idx(p.col,p.row))){
+      render();
+      updateUI(`Wertung: ${state.finalMargin} · ${state.deadStones.size} tote Steine`);
+    }
+    return;
+  }
   if(state.gameOver||!humanTurn())return;
   if(e.pointerType==='mouse'&&e.button!==0)return;
   const isTouch = e.pointerType!=='mouse';
@@ -4115,7 +4154,7 @@ document.querySelectorAll('.scoring-btn').forEach(btn=>btn.addEventListener('cli
   this.classList.add('active');state.scoringMode=this.dataset.scoring;
   vorschauSchliessen();
 
-  if (state.gameOver && !state.resignedBy) endstandAnzeigen();
+  if (state.gameOver && !state.resignedBy) { endstandAnzeigen(); updateUI(); }
 }));
 
 document.getElementById('btn-pass').addEventListener('click',()=>{
@@ -5385,6 +5424,7 @@ console.info(`Go – 囲碁 · © 2026 Hazeberry · PolyForm Noncommercial 1.0.0
 })();
 </script>
 <script>
+window.addEventListener('pagehide', () => { if (typeof kiTrainingAbschliessen === 'function') kiTrainingAbschliessen(); });
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(e => console.warn('[PWA] Service Worker nicht registriert:', e));

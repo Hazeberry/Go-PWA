@@ -12,22 +12,23 @@ https://hazeberry.github.io/Go-PWA/
 | `sw.js` | Service Worker: speichert die App für den Offline-Betrieb |
 | `icons/` | App-Icons (SVG-Vorlage plus PNGs) |
 | `tests/endzaehlung.js` | Prüft die Totstein-Erkennung am Spielende; bekannte Lücken erscheinen als `GRENZE` (`node tests/endzaehlung.js`) |
+| `tests/zaehlphase.js` | Prüft im Browser das Antippen toter Ketten in der Zählphase (braucht Playwright; `node tests/zaehlphase.js`) |
 | `tests/lizenz.js` | Prüft Lizenzhinweise, Required Notice und Projektkennung (`node tests/lizenz.js`) |
 
 ## Spielende und Zählung
 
-Wenn beide Seiten nacheinander passen, endet die Partie. Die App entfernt dann die Steine, die sie für tot hält, und zeigt den Endstand (*Area* oder *Territory*, Komi 7,5).
-Die Erkennung nutzt den Benson-Beweis für sicher tote Gruppen und eine Gruppenregel für Augenräume.
+Wenn beide Seiten nacheinander passen, beginnt die **Zählphase**. Die App legt die Steine, die sie für tot hält, vom Brett und markiert sie **halb durchsichtig mit rotem Kreuz**. Die Wertung oben rechts (*Area* oder *Territory*, Komi 7,5) rechnet sie bereits heraus.
 
-Mit dem Knopf **Zählvorschau** lässt sich jederzeit nachsehen, wie die App die Stellung zählt, ohne etwas zu ändern:
+- **Antippen oder anklicken** einer Kette schaltet sie zwischen „tot“ und „lebt“ um; die Wertung wird sofort neu berechnet. Auch lebende Ketten lassen sich als tot markieren.
+- Ein Wechsel zwischen *Area* und *Territory* rechnet die Wertung ebenfalls neu.
+- Die SGF-Datei übernimmt das korrigierte Ergebnis.
+- *Rückgängig* führt aus der Zählphase zurück ins Spiel.
+- Das Policy-Netz lernt erst beim Start eines neuen Spiels (oder beim Schließen der App) mit dem korrigierten Ergebnis.
 
-- Rotes Kreuz: nach Benson bewiesen tot.
-- Oranges Kreuz: von der Gruppenregel als tot geschätzt, nicht bewiesen.
-- Zwei Stände: nur Bewiesenes und mit Schätzung. Der Abstand zeigt die Unsicherheit.
+Die automatische Erkennung nutzt den Benson-Beweis für sicher tote Gruppen und eine Gruppenregel für Augenräume.
+Mit dem Knopf **Zählvorschau** lässt sich schon während der Partie nachsehen, wie die App zählt, ohne etwas zu ändern (rotes Kreuz: bewiesen tot, oranges Kreuz: geschätzt tot, dazu zwei Stände).
 
-Grenzen: Seki und offenes Ko erkennt die Zählung nicht sicher.
-Tote Steine lassen sich nach Spielende nicht von Hand umschalten.
-Wer sichergehen will, schlägt tote Steine vor dem zweiten Pass selbst.
+Grenzen: Seki, offenes Ko, die Kaninchen-Sechs, falsche Augen und einzelne tote Steine in fremdem Gebiet erkennt die automatische Markierung nicht sicher. Dafür gibt es das Antippen.
 
 ## Herkunft der Engine
 
@@ -35,7 +36,7 @@ Spiel und KI stammen aus [Go-html-Game-MoE](https://github.com/Hazeberry/Go-html
 Sie sind dort ausführlich beschrieben: Suche (MCTS-PUCT mit Policy-Netz und Endspiel-Netz), Zählvorschau, Schalter und Messungen.
 In einem vorab festgelegten Vergleich gewann diese Engine 305 von 360 Partien gegen die ältere PWA-Fassung (84,7 %, 95-%-Intervall 80,6 bis 88,3 %, je 120 Simulationen pro Zug).
 Die `index.html` hier ist diese Datei ohne Kommentare, mit PWA-Kopf (Manifest, Icons, Service Worker), eigener Lizenzfußzeile und eigener Projektkennung.
-Die ältere Fassung hatte eine Zählphase mit antippbaren toten Steinen und eine Seki-Prüfung; beides gibt es in der neuen Fassung nicht.
+Die Zählphase mit antippbaren toten Steinen ist aus der älteren PWA-Fassung übernommen; eine eigene Seki-Prüfung hat die Engine nicht.
 
 ## Veröffentlichen
 
@@ -52,7 +53,7 @@ python3 -m http.server 8000
 
 ## Updates
 
-Nach Änderungen an den App-Dateien `CACHE_VERSION` in `sw.js` erhöhen (aktuell `v10`).
+Nach Änderungen an den App-Dateien `CACHE_VERSION` in `sw.js` erhöhen (aktuell `v11`).
 Installierte Apps laden die neue Version im Hintergrund und zeigen sie beim nächsten Start.
 
 ## Lizenz
