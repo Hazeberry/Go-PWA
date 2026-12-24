@@ -909,7 +909,7 @@ globalThis.PARAMS = {
 
   resignQ:        0.95,
 
-  resignAreaMargin: -1,
+  resignAreaMargin: 0,
   resignStreak:   5,
 
   passNachGegnerpass: 0,
@@ -2394,15 +2394,26 @@ function aufgabeGebiet(board, aiColor) {
           totEigen: tot[aiColor], totFremd: tot[opp]};
 }
 
+const _aeBrett = new Uint8Array(BOARD_SIZE), _aeA = new Int32Array(BOARD_SIZE), _aeB = new Int32Array(BOARD_SIZE);
+
+function aufgabeEinfluss(board, aiColor) {
+  _aeBrett.set(board);
+  const ep = bensonClassify(_aeBrett);
+  for (let i = 0; i < BOARD_SIZE; i++) if (_aeBrett[i] && _bnDead[i] === ep) _aeBrett[i] = 0;
+  const z = bouzyKarte(_aeBrett, _aeA, _aeB);
+  let schwarz = 0, weiss = 0;
+  for (let i = 0; i < BOARD_SIZE; i++) { if (z[i] > 0) schwarz++; else if (z[i] < 0) weiss++; }
+  return aiColor === 1 ? {eigen: schwarz, fremd: weiss} : {eigen: weiss, fremd: schwarz};
+}
+
 function gebietSagtVerloren(board, aiColor) {
 
   const marge = PARAMS.resignAreaMargin;
 
   _aufgabeQRufe++;
   if (marge < 0) return true;
-  const opp = aiColor === 1 ? 2 : 1;
-
-  const eigen = estimateArea(board, aiColor), fremd = estimateArea(board, opp);
+  const g = aufgabeEinfluss(board, aiColor), komi = _aufgabeKomi === null ? 7.5 : _aufgabeKomi;
+  const eigen = g.eigen + (aiColor === 2 ? komi : 0), fremd = g.fremd + (aiColor === 1 ? komi : 0);
   const verloren = eigen < fremd - marge;
 
   if (!verloren) {
@@ -5073,6 +5084,8 @@ console.info(`Go – 囲碁 · © 2026 Hazeberry · PolyForm Noncommercial 1.0.0
          tip:'0 = aus. Begrenzt, wie weit der Gefangenen-Saldo die Bewertung beherrschen darf. 200: im Selbstspiel 54 % über 1 440 Partien und halb so viele falsche Aufgaben — knapp nicht als Default beschlossen (docs/aufgabe-deckel.md). Wer die KI nach vielen geschlagenen Steinen nicht aufgeben sehen will: 200.'},
         {key:'resignQ', label:'Aufgabe-Q', step:0.01, min:0.5, max:1, float:true,
          tip:'Q-Schwelle (aus KI-Sicht negativ) für die Aufgabe-Serie'},
+        {key:'resignAreaMargin', label:'Aufgabe-Flächenprobe', step:1, min:-1, max:100,
+         tip:'Die KI gibt nur auf, wenn sie zusätzlich auf der Einflusskarte (Gebiet inklusive offener Rahmen, mit Komi, ohne beweisbar tote Steine) um mehr als diesen Wert zurückliegt. 0 = Standard der PWA. −1 = ohne Flächenprobe, nur nach Q (Standard der Quelle).'},
         {key:'resignStreak', label:'Aufgabe-Serie', step:1, min:2, max:20,
          tip:'So viele KI-Züge in Folge mit Q ≤ -Schwelle → KI gibt auf. resignEnabled=0 in PARAMS schaltet ab.'},
         {key:'resignKomi', label:'Aufgabe mit Komi (alle Züge todgeboren)', step:1, min:0, max:1,
