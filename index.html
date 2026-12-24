@@ -42,7 +42,8 @@
       background: var(--ui-bg); color: var(--ui-text);
       font-family: var(--font-serif);
       min-height: 100vh; display: flex; flex-direction: column; align-items: center;
-      padding: 24px 16px 40px;
+      padding: max(24px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right))
+               max(40px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
       background-image:
         radial-gradient(ellipse at 20% 10%, rgba(200,160,90,0.08) 0%, transparent 60%),
         radial-gradient(ellipse at 80% 90%, rgba(200,160,90,0.06) 0%, transparent 60%);
@@ -3298,7 +3299,7 @@ function resolveLifeAndDeath() {
     if (color) state.captures[color === 1 ? 2 : 1]++;
   }
   if (state.deadStones.size) {
-    state.log.push(`! ${state.deadStones.size} tote Steine entfernt (antippen zum Ändern)`);
+    state.log.push(`! ${toteSteineText()} entfernt (antippen zum Ändern)`);
     drawStateToCache();
   }
 }
@@ -3369,6 +3370,7 @@ function showFinalScore() {
 
   if (globalThis.policyNet && !policyNet._trained) {
     policyNet._trained = true;
+    netzVorLernen = netzStandMerken();
     const _a = finalAreaScore(), _ac = state.aiColor;
     const _ai = _ac===1 ? _a[1] : _a[2]+KOMI, _op = _ac===1 ? _a[2]+KOMI : _a[1];
     policyNet.trainGame(_ai > _op ? 1 : -1);
@@ -3377,6 +3379,29 @@ function showFinalScore() {
 
 function zaehlPhase() {
   return state.gameOver && !state.resignedBy && state.consecutivePasses >= 2;
+}
+
+let netzVorLernen = null;
+function netzStandMerken() {
+  const n = policyNet;
+  if (!zaehlPhase() || !n._gameBuffer.length) return null;
+  return {zug: state.moveCount, kiFarbe: state.aiColor, spiele: n.gamesPlayed, siege: n.wins, zuege: n._gameBuffer,
+          W1: n.W1.slice(), b1: n.b1.slice(), W2: n.W2.slice(), b2: n.b2.slice()};
+}
+function netzNeuLernen() {
+  const v = netzVorLernen, n = globalThis.policyNet;
+  if (!v || !n || v.zug !== state.moveCount || n.gamesPlayed !== v.spiele + 1) return;
+  const a = finalAreaScore(), stand = a[1] - a[2] - KOMI;
+  const lohn = (v.kiFarbe === 1 ? stand : -stand) > 0 ? 1 : -1;
+  if (lohn === n.lastResult) return;
+  n.W1 = v.W1.slice(); n.b1 = v.b1.slice(); n.W2 = v.W2.slice(); n.b2 = v.b2.slice();
+  n.gamesPlayed = v.spiele; n.wins = v.siege; n._gameBuffer = v.zuege;
+  n.trainGame(lohn);
+}
+
+function toteSteineText() {
+  const n = state.deadStones.size;
+  return n === 1 ? '1 toter Stein' : `${n} tote Steine`;
 }
 
 function toteKetteUmschalten(i) {
@@ -3398,7 +3423,8 @@ function toteKetteUmschalten(i) {
     }
     state.captures[farbe === 1 ? 2 : 1] -= gruppe.length;
   } else return false;
-  showFinalScore();
+  endstandAnzeigen();
+  netzNeuLernen();
   drawStateToCache();
   return true;
 }
@@ -3945,7 +3971,7 @@ function drawStoneTo(ct, x, y, color, isDead, nurKreuz) {
 }
 
 function drawStateToCache() {
-  sCtx.drawImage(boardCache, 0, 0);
+  sCtx.drawImage(boardCache, 0, 0, layout.S, layout.S);
   for (let i = 0; i < BOARD_SIZE; i++)
     if (state.board[i]) drawStoneTo(sCtx, xOf(i), yOf(i), state.board[i], state.deadStones.has(i));
 
@@ -4032,16 +4058,23 @@ function zeichneVorschauMarken(ct, v) {
   }
 }
 
+let pixelDichte = 1;
+function aktuelleDichte() { return Math.min(3, Math.max(1, window.devicePixelRatio || 1)); }
+
 function resizeCanvas() {
   layout = computeLayout();
-  canvas.width = canvas.height = layout.S;
-  boardCache.width = boardCache.height = layout.S;
-  stateCache.width = stateCache.height = layout.S;
+  pixelDichte = aktuelleDichte();
+  const px = Math.round(layout.S * pixelDichte), k = px / layout.S;
+  canvas.width = canvas.height = px;
+  canvas.style.width = canvas.style.height = layout.S + 'px';
+  boardCache.width = boardCache.height = px;
+  stateCache.width = stateCache.height = px;
+  for (const c of [ctx, bCtx, sCtx]) c.setTransform(k, 0, 0, k, 0, 0);
   generateGrain(); drawBoardToCache(); drawStateToCache();
 }
 resizeCanvas();
 
-function render() { ctx.drawImage(stateCache, 0, 0); }
+function render() { ctx.drawImage(stateCache, 0, 0, layout.S, layout.S); }
 
 let _groesseUhr = 0, _groesseNachFokus = false;
 function brettGroesseAnpassen() {
@@ -4053,7 +4086,7 @@ function brettGroesseAnpassen() {
     }
     return;
   }
-  if (computeLayout().S === layout.S) return;
+  if (computeLayout().S === layout.S && aktuelleDichte() === pixelDichte) return;
   resizeCanvas(); render();
   if (pendingTouch) drawGhost(pendingTouch.col, pendingTouch.row);
 }
@@ -4112,8 +4145,8 @@ function updateAIStatus() {
 
 function eventToBoard(e, hitRadius) {
   const rect=canvas.getBoundingClientRect();
-  const mx=(e.clientX-rect.left)*(canvas.width/rect.width);
-  const my=(e.clientY-rect.top)*(canvas.height/rect.height);
+  const mx=(e.clientX-rect.left)*(layout.S/rect.width);
+  const my=(e.clientY-rect.top)*(layout.S/rect.height);
   const{MARGIN:M,CELL:C}=layout;
   const col=Math.round((mx-M)/C),row=Math.round((my-M)/C);
   if(col<0||col>=SIZE||row<0||row>=SIZE)return null;
@@ -4132,7 +4165,7 @@ canvas.addEventListener('pointerup', e => {
     const p=eventToBoard(e, e.pointerType!=='mouse'?0.68:0.48);
     if(p&&toteKetteUmschalten(idx(p.col,p.row))){
       render();
-      updateUI(`Wertung: ${state.finalMargin} · ${state.deadStones.size} tote Steine`);
+      updateUI(`Wertung: ${state.finalMargin} · ${toteSteineText()}`);
     }
     return;
   }
@@ -4157,8 +4190,8 @@ canvas.addEventListener('pointerup', e => {
 canvas.addEventListener('mousemove', e => {
   if(state.gameOver||!humanTurn()||pendingTouch)return;
   const rect=canvas.getBoundingClientRect();
-  const mx=(e.clientX-rect.left)*(canvas.width/rect.width);
-  const my=(e.clientY-rect.top)*(canvas.height/rect.height);
+  const mx=(e.clientX-rect.left)*(layout.S/rect.width);
+  const my=(e.clientY-rect.top)*(layout.S/rect.height);
   const{MARGIN:M,CELL:C}=layout;
   const col=Math.round((mx-M)/C),row=Math.round((my-M)/C);
   render();
@@ -4211,7 +4244,7 @@ document.querySelectorAll('.scoring-btn').forEach(btn=>btn.addEventListener('cli
 
 document.getElementById('btn-pass').addEventListener('click',()=>{
   if(state.gameOver||!humanTurn())return;
-  pass();render();updateUI(state.gameOver?'Beide gepasst.':'');
+  pass();render();updateUI(state.gameOver?'Beide gepasst · tote Steine antippen zum Ändern':'');
   if(!state.gameOver&&!humanTurn())triggerAIMove();
 });
 
@@ -4288,6 +4321,7 @@ function buildBugReport() {
       spielVorbei: state.gameOver,
       koPoint:    state.koPoint,
       gefangene:  {...state.captures},
+      toteSteine: [...state.deadFarben].map(([i, f]) => '.XO'[f] + ' ' + coordToLabel(xOf(i), yOf(i))),
       msProSim:   typeof _lastMsPerSim === 'number' ? Math.round(_lastMsPerSim * 100) / 100 : null
     },
     brett: rows,
