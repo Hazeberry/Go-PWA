@@ -3,6 +3,7 @@
 Go auf dem 19×19-Brett gegen eine KI, als installierbare Progressive Web App.
 Nach dem ersten Aufruf läuft das Spiel komplett offline.
 https://hazeberry.github.io/Go-PWA/
+
 ## Dateien
 
 | Datei | Zweck |
@@ -12,7 +13,9 @@ https://hazeberry.github.io/Go-PWA/
 | `sw.js` | Service Worker: speichert die App für den Offline-Betrieb |
 | `icons/` | App-Icons (SVG-Vorlage plus PNGs) |
 | `tests/endzaehlung.js` | Prüft die Totstein-Erkennung am Spielende; bekannte Lücken erscheinen als `GRENZE` (`node tests/endzaehlung.js`) |
-| `tests/zaehlphase.js` | Prüft im Browser das Antippen toter Ketten in der Zählphase (braucht Playwright; `node tests/zaehlphase.js`) |
+| `tests/zaehlphase.js` | Prüft im Browser die Zählphase, das Lernen des Policy-Netzes und die Brettauflösung (braucht Playwright; `node tests/zaehlphase.js`) |
+| `tests/aufgabe.js` | Prüft an einer echten Partie, dass die KI nicht aufgibt, wenn sie vorn liegt (`node tests/aufgabe.js`) |
+| `tests/offline.js` | Prüft im Browser Updates und Offline-Start (braucht Playwright; `node tests/offline.js`) |
 | `tests/lizenz.js` | Prüft Lizenzhinweise, Required Notice und Projektkennung (`node tests/lizenz.js`) |
 
 ## Spielende und Zählung
@@ -23,7 +26,7 @@ Wenn beide Seiten nacheinander passen, beginnt die **Zählphase**. Die App legt 
 - Ein Wechsel zwischen *Area* und *Territory* rechnet die Wertung ebenfalls neu.
 - Die SGF-Datei übernimmt das korrigierte Ergebnis.
 - *Rückgängig* führt aus der Zählphase zurück ins Spiel.
-- Das Policy-Netz lernt wie in der Quelle einmal am Spielende, mit dem automatischen Ergebnis; Korrekturen in der Zählphase ändern daran nichts. Es lernt nur mit und steuert die Züge nicht (`netMaxBlend` 0).
+- Das Policy-Netz lernt einmal am Spielende. Ändert eine Korrektur den Sieger, lernt es die Partie mit dem richtigen Ergebnis neu. Es lernt nur mit und steuert die Züge nicht (`netMaxBlend` 0).
 
 Die automatische Erkennung nutzt den Benson-Beweis für sicher tote Gruppen und eine Gruppenregel für Augenräume.
 Mit dem Knopf **Zählvorschau** lässt sich schon während der Partie nachsehen, wie die App zählt, ohne etwas zu ändern (rotes Kreuz: bewiesen tot, oranges Kreuz: geschätzt tot, dazu zwei Stände).
@@ -33,10 +36,23 @@ Grenzen: Seki, offenes Ko, die Kaninchen-Sechs, falsche Augen und einzelne tote 
 ## Herkunft der Engine
 
 Spiel und KI stammen aus [Go-html-Game-MoE](https://github.com/Hazeberry/Go-html-Game-MoE) (Stand `99650f7`, 24. Dezember 2026).
-Sie sind dort ausführlich beschrieben: Suche (MCTS-PUCT mit Policy-Netz und Endspiel-Netz), Zählvorschau, Schalter und Messungen.
-In einem vorab festgelegten Vergleich gewann diese Engine 305 von 360 Partien gegen die ältere PWA-Fassung (84,7 %, 95-%-Intervall 80,6 bis 88,3 %, je 120 Simulationen pro Zug).
+Sie sind dort ausführlich beschrieben: Suche (MCTS-PUCT mit Policy-Netz und Endspiel-Netz), Zählvorschau, Schalter und Messungen. Verweise auf `docs/…` in den Dashboard-Hinweisen meinen Dateien in jenem Repository.
 Die `index.html` hier ist diese Datei ohne Kommentare, mit PWA-Kopf (Manifest, Icons, Service Worker), eigener Lizenzfußzeile und eigener Projektkennung.
-Die Zählphase mit antippbaren toten Steinen ist aus der älteren PWA-Fassung übernommen; eine eigene Seki-Prüfung hat die Engine nicht.
+
+Ein früherer Stand dieser Engine (29. Oktober 2026) wurde dort gegen die ältere PWA-Fassung gemessen, beide Seiten ohne Aufgabe: 305 von 360 Partien gewonnen bei 120 Simulationen je Zug (84,7 %, 95-%-Intervall 80,6 bis 88,3 %) und 86 von 120 bei 1,8 Sekunden je Zug wie im Browser (71,7 %, 62,7 bis 79,5 %). Der heutige Stand ist nicht eigens gegen sie gemessen.
+
+### Abweichungen von der Quelle
+
+- **Zählphase** mit antippbaren toten Steinen, aus der älteren PWA-Fassung.
+- **Aufgabe:** Die KI gibt nur auf, wenn sie auch auf der Einflusskarte zurückliegt: Gebiet inklusive offener Rahmen, mit Komi, ohne beweisbar tote Steine (*Aufgabe-Flächenprobe*, `resignAreaMargin` 0; in der Quelle −1 = aus).
+  Grund: Q hängt stark an den Gefangenen. In einer Partie vom 13. Oktober 2026 gab die KI nach Zug 117 auf (Q −0,98, Gefangene 6:23), obwohl sie auf der Einflusskarte 255:83 vorn lag. Der Schalter `resignVorschau` der Quelle fängt diesen Fall nicht ab, weil er offene Rahmen nicht zählt.
+  Nachgerechnet an 2.137 archivierten Selbstspiel-Aufgaben der Quelle: 176 statt 251 falsche Aufgaben. Eine berechtigte Aufgabe kommt dafür im Mittel 8 Halbzüge später (Median 0, in 4 % der Fälle mehr als 60).
+- **Policy-Netz:** lernt nach einer Korrektur in der Zählphase neu (siehe oben).
+- **Darstellung:** Das Brett wird in der Auflösung des Bildschirms gezeichnet, und die Seite hält Abstand zu Kamera-Aussparung und Gestenleiste.
+
+Aus der älteren PWA-Fassung nicht übernommen: Seki-Prüfung am Spielende, Ko im taktischen Leser, gestufte Pass-Schwellen und die Spielphase nach freien Feldern. Hier gilt die Engine so, wie sie in der Quelle gemessen wird.
+
+Nach einem Engine-Wechsel alle Tests laufen lassen. Sie prüfen, dass diese Abweichungen noch da sind.
 
 ## Veröffentlichen
 
