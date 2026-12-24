@@ -23,7 +23,7 @@ Wenn beide Seiten nacheinander passen, beginnt die **Zählphase**. Die App legt 
 - Ein Wechsel zwischen *Area* und *Territory* rechnet die Wertung ebenfalls neu.
 - Die SGF-Datei übernimmt das korrigierte Ergebnis.
 - *Rückgängig* führt aus der Zählphase zurück ins Spiel.
-- Das Policy-Netz lernt erst beim Start eines neuen Spiels (oder beim Schließen der App) mit dem korrigierten Ergebnis.
+- Das Policy-Netz lernt wie in der Quelle einmal am Spielende, mit dem automatischen Ergebnis; Korrekturen in der Zählphase ändern daran nichts. Es lernt nur mit und steuert die Züge nicht (`netMaxBlend` 0).
 
 Die automatische Erkennung nutzt den Benson-Beweis für sicher tote Gruppen und eine Gruppenregel für Augenräume.
 Mit dem Knopf **Zählvorschau** lässt sich schon während der Partie nachsehen, wie die App zählt, ohne etwas zu ändern (rotes Kreuz: bewiesen tot, oranges Kreuz: geschätzt tot, dazu zwei Stände).
@@ -32,7 +32,7 @@ Grenzen: Seki, offenes Ko, die Kaninchen-Sechs, falsche Augen und einzelne tote 
 
 ## Herkunft der Engine
 
-Spiel und KI stammen aus [Go-html-Game-MoE](https://github.com/Hazeberry/Go-html-Game-MoE) (Stand `913d504`, 5. Dezember 2026).
+Spiel und KI stammen aus [Go-html-Game-MoE](https://github.com/Hazeberry/Go-html-Game-MoE) (Stand `99650f7`, 24. Dezember 2026).
 Sie sind dort ausführlich beschrieben: Suche (MCTS-PUCT mit Policy-Netz und Endspiel-Netz), Zählvorschau, Schalter und Messungen.
 In einem vorab festgelegten Vergleich gewann diese Engine 305 von 360 Partien gegen die ältere PWA-Fassung (84,7 %, 95-%-Intervall 80,6 bis 88,3 %, je 120 Simulationen pro Zug).
 Die `index.html` hier ist diese Datei ohne Kommentare, mit PWA-Kopf (Manifest, Icons, Service Worker), eigener Lizenzfußzeile und eigener Projektkennung.
@@ -53,7 +53,7 @@ python3 -m http.server 8000
 
 ## Updates
 
-Nach Änderungen an den App-Dateien `CACHE_VERSION` in `sw.js` erhöhen (aktuell `v11`).
+Nach Änderungen an den App-Dateien `CACHE_VERSION` in `sw.js` erhöhen (aktuell `v12`).
 Installierte Apps laden die neue Version im Hintergrund und zeigen sie beim nächsten Start.
 
 ## Lizenz

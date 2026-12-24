@@ -1,5 +1,5 @@
 // Prüft die Zählphase im Browser: Nach zwei Pässen lassen sich tote Ketten antippen
-// (lebt/tot), die Wertung rechnet sich neu, das Policy-Netz lernt erst beim neuen Spiel.
+// (lebt/tot), die Wertung rechnet sich neu. Das Policy-Netz lernt wie in der Quelle einmal am Spielende.
 // Braucht Playwright (npm i playwright) und einen Chromium.  Aufruf: node tests/zaehlphase.js
 const http = require('http'), fs = require('fs'), path = require('path');
 let chromium;
@@ -46,7 +46,7 @@ const pruef = (n, b, z) => { if (!b) ok = false; console.log((b ? 'OK   ' : 'FEH
   };
   const s0 = await snap();
   pruef('Zählphase nach zwei Pässen, 31 Steine automatisch tot', s0.zp && s0.tot === 31 && s0.gefW === 31, JSON.stringify(s0));
-  pruef('Training wartet auf das Ende der Zählphase', s0.gelernt === false);
+  pruef('Das Netz hat am Spielende genau einmal gelernt', s0.lernaufrufe === 1, 'Aufrufe ' + s0.lernaufrufe);
   const s1 = await tippe(0, 0);
   pruef('Antippen einer toten Kette: lebt wieder, Gefangene zurück', s1.tot === 0 && s1.schwarz === 31 && s1.gefW === 0, s1.stand);
   const s2 = await tippe(0, 0);
@@ -59,11 +59,11 @@ const pruef = (n, b, z) => { if (!b) ok = false; console.log((b ? 'OK   ' : 'FEH
   const s5 = await snap();
   pruef('Wechsel auf Territory rechnet neu', s5.stand !== s3.stand, s5.stand);
   if (s0.gelernt !== null) {
-    pruef('Bis hierher kein Lernaufruf trotz Umschalten', s5.lernaufrufe === 0);
+    pruef('Umschalten toter Ketten löst kein weiteres Lernen aus', s5.lernaufrufe === 1, 'Aufrufe ' + s5.lernaufrufe);
     await p.click('#btn-reset');
     await p.waitForTimeout(300);
     const s6 = await snap();
-    pruef('Neues Spiel schließt das Training einmal ab, mit dem korrigierten Ergebnis', s6.lernaufrufe === 1, 'Belohnung ' + s6.belohnung);
+    pruef('Neues Spiel lernt nicht noch einmal', s6.lernaufrufe === 1, 'Aufrufe ' + s6.lernaufrufe);
   }
   pruef('Keine Skriptfehler', fehler.length === 0, fehler.join('; '));
   await b.close(); server.close();

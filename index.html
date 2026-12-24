@@ -875,6 +875,8 @@ globalThis.PARAMS = {
   endspielNetzTop:   4,
   endspielNetzAb:   80,
 
+  netzTopSchutz:     1,
+
   netzZugKontext:   1,
 
   adaptiveBudgetEnabled:    1,
@@ -920,6 +922,10 @@ globalThis.PARAMS = {
   resignMinMoves: 60,
 
   resignAllDeadStreak: 3,
+
+  resignKomi: 1,
+
+  resignVorschau: 0,
 };
 globalThis.PARAMS_DEFAULT = Object.freeze({...PARAMS});
 
@@ -927,6 +933,7 @@ let _lastMsPerSim = null;
 let _lastMoveIdx  = -1;
 let _hopelessStreak = 0;
 let _allDeadStreak  = 0;
+let _aufgabeKomi    = null;
 
 function getAdaptiveTimeBudget(emptyCount) {
   if (PARAMS.adaptiveBudgetEnabled < 1) return PARAMS.aiTimeBudget;
@@ -2683,28 +2690,41 @@ function endspielNetzWurzel(board, aiColor, mc, scored, koPoint) {
   const zk = _zugKontext, e = _enEigen[aiColor];
   const letzt = zk ? _zkPunkt(zk.gegnerzug) : _lastMoveIdx;
   const vorletzt = zk ? _zkPunkt(zk.eigenerVorzug) : (e.mc === mc - 2 ? e.idx : -1);
+  let protEintrag = null;
   if (_enProtokoll) {
     const altL = _lastMoveIdx, altV = e.mc === mc - 2 ? e.idx : -1, d = _zkDiag;
     const neuL = d ? _zkPunkt(d.gegnerzug) : altL, neuV = d ? _zkPunkt(d.eigenerVorzug) : altV;
 
-    _enProtokoll.push({mc, f: aiColor, v: (altL !== neuL || altV !== neuV) ? 1 : 0, zk: d ? 1 : 0});
+    _enProtokoll.push(protEintrag = {mc, f: aiColor, v: (altL !== neuL || altV !== neuV) ? 1 : 0, zk: d ? 1 : 0, s: 0});
   }
   _enEbenen(board, aiColor, letzt, vorletzt, koPoint, mc, _enPuffer);
   const p = endspielNetzWahrscheinlichkeiten(_enPuffer);
-  const K = PARAMS.mctsRootChildren, top = PARAMS.endspielNetzTop;
-  if (top > 0 && scored.length > K) {
-    const kopf = scored.slice(0, K), drin = new Set(kopf.map(s => s.m.idx));
-    const rest = scored.slice(K).sort((a, b) => p[b.m.idx] - p[a.m.idx]);
-    const beste = [...scored].sort((a, b) => p[b.m.idx] - p[a.m.idx]).slice(0, top);
-    const fehlt = beste.filter(s => !drin.has(s.m.idx));
-    if (fehlt.length) {
-      const weg = new Set(fehlt.map(s => s.m.idx));
-      const neu = [...kopf.slice(0, K - fehlt.length), ...fehlt, ...kopf.slice(K - fehlt.length), ...rest.filter(s => !weg.has(s.m.idx))];
-      scored.splice(0, scored.length, ...neu);
-    }
-  }
+  const s = _enNachruecken(scored, p, PARAMS.mctsRootChildren, PARAMS.endspielNetzTop, PARAMS.netzTopSchutz);
+  if (protEintrag) protEintrag.s = s;
   scored.__pNetz = p; scored.__lambda = PARAMS.endspielNetz;
   _zeit.netzMs = Date.now() - _tNetz;
+}
+
+function _enNachruecken(scored, p, K, top, schutz) {
+  if (!(top > 0 && scored.length > K)) return 0;
+  const kopf = scored.slice(0, K), drin = new Set(kopf.map(x => x.m.idx));
+  const rest = scored.slice(K).sort((a, b) => p[b.m.idx] - p[a.m.idx]);
+  const beste = [...scored].sort((a, b) => p[b.m.idx] - p[a.m.idx]).slice(0, top);
+  const fehlt = beste.filter(x => !drin.has(x.m.idx));
+  if (!fehlt.length) return 0;
+  const f = fehlt.length, weg = new Set(fehlt.map(x => x.m.idx)), geschuetzt = new Set(beste.map(x => x.m.idx));
+  const s = top <= K ? kopf.slice(K - f).filter(x => geschuetzt.has(x.m.idx)).length : 0;
+  let neu;
+  if (schutz >= 1 && s > 0) {
+    const verdraengt = [];
+    for (let i = K - 1; i >= 0 && verdraengt.length < f; i--) if (!geschuetzt.has(kopf[i].m.idx)) verdraengt.unshift(kopf[i]);
+    const vs = new Set(verdraengt);
+    neu = [...kopf.filter(x => !vs.has(x)), ...fehlt, ...verdraengt, ...rest.filter(x => !weg.has(x.m.idx))];
+  } else {
+    neu = [...kopf.slice(0, K - f), ...fehlt, ...kopf.slice(K - f), ...rest.filter(x => !weg.has(x.m.idx))];
+  }
+  scored.splice(0, scored.length, ...neu);
+  return s;
 }
 
 const _zeit = {t0: 0, tEnde: 0, simStart: 0, simEnd: 0, netzMs: 0};
@@ -2735,6 +2755,18 @@ function passNachGegnerpassPruefung(board, aiColor, captures, extra) {
   return {pass: grund === null, grund, mit, nur, spanne, gemischt, wertung};
 }
 
+function aufgabeKomiAus(extra) {
+  if (!extra || typeof extra.komi !== 'number' || !Number.isFinite(extra.komi)) return null;
+  if (extra.wertung === 'territory') return null;
+  return extra.komi;
+}
+
+function aufgabeVorschau(board, aiColor, captures) {
+  if (!(PARAMS.resignVorschau >= 1) || _aufgabeKomi === null) return null;
+  const v = zaehlVorschau(board, _aufgabeKomi, {modus: 'flaeche', gefangen: captures, diagonalAuge: PARAMS.diagonalAugeEnde >= 1});
+  return (aiColor === 1 ? 1 : -1) * v.mitSchaetzung.stand;
+}
+
 function getAIMove(board, aiColor, histHashes, captures, mc, diff, reqId, koPoint, lastMove, extra) {
   let r;
   const _t0 = Date.now();
@@ -2747,6 +2779,7 @@ function getAIMove(board, aiColor, histHashes, captures, mc, diff, reqId, koPoin
   _musterGegnerPasste = extra?.gegnerPasste === true;
   _musterOhneAnker = PARAMS.musterAnkerPass >= 1 && _musterGegnerPasste;
   _musterAnkerDiagnose = extra?.musterAnkerDiagnose || null;
+  _aufgabeKomi = aufgabeKomiAus(extra);
   try {
     if (vp && vp.pass) {
       r = {type: 'pass', requestId: reqId,
@@ -2762,6 +2795,7 @@ function getAIMove(board, aiColor, histHashes, captures, mc, diff, reqId, koPoin
     _musterGegnerPasste = false;
     _musterOhneAnker = false;
     _musterAnkerDiagnose = null;
+    _aufgabeKomi = null;
   }
   _zeit.tEnde = Date.now();
   endspielNetzMerke(aiColor, r && r.type === 'stone' ? r.y * 19 + r.x : -1, mc);
@@ -2784,13 +2818,18 @@ function _getAIMoveKern(board, aiColor, histHashes, captures, mc, diff, reqId, k
       _allDeadStreak++;
       const opp = aiColor === 1 ? 2 : 1;
 
-      const zurueck = estimateArea(board, aiColor) < estimateArea(board, opp);
-      if (PARAMS.resignEnabled >= 1 && mc >= PARAMS.resignMinMoves &&
-          zurueck && _allDeadStreak >= PARAMS.resignAllDeadStreak)
+      const eigen = estimateArea(board, aiColor), fremd = estimateArea(board, opp);
+      const zurueck = eigen < fremd;
+
+      const komiHalt = PARAMS.resignKomi >= 1 && _aufgabeKomi !== null && zurueck
+        && !(eigen + (aiColor === 2 ? _aufgabeKomi : 0) < fremd + (aiColor === 1 ? _aufgabeKomi : 0));
+      const aufgabeMoeglich = PARAMS.resignEnabled >= 1 && mc >= PARAMS.resignMinMoves &&
+          zurueck && _allDeadStreak >= PARAMS.resignAllDeadStreak;
+      if (aufgabeMoeglich && !komiHalt)
         return {type:'resign', requestId:reqId,
           info:`alle Züge todgeboren, ${_allDeadStreak}× in Folge, Rückstand`};
       return {type:'pass', requestId:reqId,
-        info:`Pass — alle ${legal.length} legalen Züge wären todgeboren (Benson)`};
+        info:`Pass — alle ${legal.length} legalen Züge wären todgeboren (Benson)` + (aufgabeMoeglich && komiHalt ? ', Rückstand nur ohne Komi' : '')};
     }
     _allDeadStreak = 0;
     legal = kept;
@@ -3005,25 +3044,32 @@ function _getAIMoveKern(board, aiColor, histHashes, captures, mc, diff, reqId, k
       const r = mctsPUCT(board, aiColor, captures, scored, koPoint);
       if (r) {
 
+        let gehalten = '';
         if (PARAMS.resignEnabled >= 1 && mc >= PARAMS.resignMinMoves && r.q <= -PARAMS.resignQ
             && gebietSagtVerloren(board, aiColor)) {
           _hopelessStreak++;
           if (_hopelessStreak >= PARAMS.resignStreak) {
-            const opp = aiColor === 1 ? 2 : 1;
-            const g = aufgabeGebiet(board, aiColor);
-            const tote = g.totEigen + g.totFremd;
-            return {type:'resign', requestId:reqId,
-              info:`Q ${r.q.toFixed(2)} über ${_hopelessStreak} Züge in Folge · Fläche `
-                 + `${g.eigen}:${g.fremd}`
-                 + (tote === 1 ? ' ohne 1 beweisbar toten Stein'
-                    : tote ? ` ohne ${tote} beweisbar tote Steine` : '')
-                 + ` (roh ${estimateArea(board, aiColor)}:${estimateArea(board, opp)})`};
+
+            const vorschau = aufgabeVorschau(board, aiColor, captures);
+            if (vorschau === null || vorschau < 0) {
+              const opp = aiColor === 1 ? 2 : 1;
+              const g = aufgabeGebiet(board, aiColor);
+              const tote = g.totEigen + g.totFremd;
+              return {type:'resign', requestId:reqId,
+                info:`Q ${r.q.toFixed(2)} über ${_hopelessStreak} Züge in Folge · Fläche `
+                   + `${g.eigen}:${g.fremd}`
+                   + (tote === 1 ? ' ohne 1 beweisbar toten Stein'
+                      : tote ? ` ohne ${tote} beweisbar tote Steine` : '')
+                   + ` (roh ${estimateArea(board, aiColor)}:${estimateArea(board, opp)})`
+                   + (vorschau === null ? '' : ` · Zählvorschau ${vorschau.toFixed(1)}`)};
+            }
+            gehalten = ` · Aufgabe zurückgehalten (Zählvorschau +${vorschau.toFixed(1)})`;
           }
         } else {
           _hopelessStreak = 0;
         }
         return {type:'stone', x:r.m.x, y:r.m.y, requestId:reqId,
-          info:`MCTS ${r.sims}${r.sims < 50 ? ' ⚠' : ''} Sims · ${r.share}% ${coordToLabel(r.m.x,r.m.y)} · Q ${r.q.toFixed(2)}`};
+          info:`MCTS ${r.sims}${r.sims < 50 ? ' ⚠' : ''} Sims · ${r.share}% ${coordToLabel(r.m.x,r.m.y)} · Q ${r.q.toFixed(2)}${gehalten}`};
       }
       return {type:'pass', requestId:reqId};
     }
@@ -3079,7 +3125,6 @@ function _getAIMoveKern(board, aiColor, histHashes, captures, mc, diff, reqId, k
 const KOMI = 7.5;
 const state = {
   board: createBoard(), currentPlayer: 1, captures: {1:0,2:0},
-  boardHistory: new Set([computeZobrist(createBoard())]),
 
   hashListe: [computeZobrist(createBoard())],
 
@@ -3098,7 +3143,8 @@ const state = {
   workerNeustarts: 0,
   aiEnabled: false, aiColor: 2, aiDifficulty: 'easy',
   aiThinking: false, aiRequestId: 0, aiWorker: null, aiWorkerCtx: null, deadStones: new Set(), deadFarben: new Map(), undoStack: [],
-  vorschau: null
+  vorschau: null,
+  serienZuruecksetzen: false
 };
 
 let pendingTouch = null;
@@ -3135,15 +3181,17 @@ function undo() {
   state.log.splice(prev.logLength);
 
   if (globalThis.policyNet && policyNet._trained)
-    state.log.push('! Partie ist bereits gelernt — die Fortsetzung geht nicht ins Training.');
+    state.log.push('! Die Fortsetzung dieser Partie geht nicht ins Training.');
   state.hashListe.length = prev.hashLen;
   state.brettListe.length = prev.hashLen;
-  state.boardHistory = new Set(state.hashListe);
   state.stellungen = Stellungsgeschichte.aus(state.hashListe, state.brettListe);
   if (globalThis.policyNet && policyNet._gameBuffer && policyNet._gameBuffer.length > prev.netBufLen)
     policyNet._gameBuffer.length = prev.netBufLen;
 
   state.resignedBy = null; state.finalMargin = null;
+
+  _hopelessStreak = 0; _allDeadStreak = 0;
+  state.serienZuruecksetzen = true;
   document.getElementById('territory-panel').style.display = 'none';
   drawStateToCache(); render(); updateUI(); updateAIStatus(); updateUndoButton();
 }
@@ -3169,7 +3217,7 @@ function placeStone(x, y) {
   if (_wiederholt(state.stellungen, test)) return {ok:false,reason:'Superko verboten.'};
   saveUndoState();
   state.board = test; state.captures[state.currentPlayer] += cap;
-  state.currentHash = newHash; state.boardHistory.add(newHash); state.hashListe.push(newHash);
+  state.currentHash = newHash; state.hashListe.push(newHash);
   state.brettListe.push(cloneBoard(test)); state.stellungen.add(newHash, test);
   state.consecutivePasses = 0; state.moveCount++;
   state.lastMove = i; pendingTouch = null;
@@ -3208,7 +3256,7 @@ function pass() {
 }
 
 function resetGame() {
-  kiTrainingAbschliessen();
+
   cleanupWorker();
   state.workerDead = false;
   state.workerDeadReason = null;
@@ -3219,14 +3267,15 @@ function resetGame() {
   const eb = createBoard(), eh = computeZobrist(eb);
   Object.assign(state, {
     board: eb, currentPlayer: 1, captures: {1:0,2:0},
-    boardHistory: new Set([eh]), hashListe: [eh], currentHash: eh,
+    hashListe: [eh], currentHash: eh,
     brettListe: [cloneBoard(eb)], stellungen: new Stellungsgeschichte().add(eh, eb),
     consecutivePasses: 0, moveCount: 0, gameOver: false, lastMove: null,
     koPoint: null,
     sgfMoves: [],
     resignedBy: null, finalMargin: null,
     log: [], aiThinking: false, deadStones: new Set(), deadFarben: new Map(), undoStack: [],
-    aiDiag: [], lastAIRequest: null, aiReqT0: 0, aiReqBudget: 0
+    aiDiag: [], lastAIRequest: null, aiReqT0: 0, aiReqBudget: 0,
+    serienZuruecksetzen: false
   });
   _hopelessStreak = 0;
   _allDeadStreak  = 0;
@@ -3315,17 +3364,15 @@ function endstandAnzeigen() {
   document.getElementById('territory-panel').style.display = 'flex';
 }
 
-function kiTrainingAbschliessen() {
-  if (!globalThis.policyNet || policyNet._trained || !state.gameOver) return;
-  policyNet._trained = true;
-  const _a = finalAreaScore(), _ac = state.aiColor;
-  const _ai = _ac===1 ? _a[1] : _a[2]+KOMI, _op = _ac===1 ? _a[2]+KOMI : _a[1];
-  policyNet.trainGame(_ai > _op ? 1 : -1);
-}
-
 function showFinalScore() {
   endstandAnzeigen();
-  if (!zaehlPhase()) kiTrainingAbschliessen();
+
+  if (globalThis.policyNet && !policyNet._trained) {
+    policyNet._trained = true;
+    const _a = finalAreaScore(), _ac = state.aiColor;
+    const _ai = _ac===1 ? _a[1] : _a[2]+KOMI, _op = _ac===1 ? _a[2]+KOMI : _a[1];
+    policyNet.trainGame(_ai > _op ? 1 : -1);
+  }
 }
 
 function zaehlPhase() {
@@ -3438,6 +3485,8 @@ function buildWorkerSource() {
          zurück, auch im Fehlerfall. */
       try {
         Object.assign(PARAMS, d.params);
+        /* Nach Rückgängig im Hauptthread: Aufgabeserien neu beginnen (docs/undo-aufgabeserie-vorabfestlegung.md) */
+        if (d.serienZuruecksetzen) { _hopelessStreak = 0; _allDeadStreak = 0; }
         if (d.netPriors) {
           globalThis.policyNet = {
             _netPriors: new Float32Array(d.netPriors),
@@ -3656,8 +3705,11 @@ function triggerAIMove() {
         extra:    passExtra(),
         params:   JSON.parse(JSON.stringify(PARAMS)),
         netPriors: _netPriors ? Array.from(_netPriors) : null,
-        netBlend:  _netPriors ? policyNet.blendWeight : 0
+        netBlend:  _netPriors ? policyNet.blendWeight : 0,
+
+        ...(state.serienZuruecksetzen ? {serienZuruecksetzen: true} : {})
       };
+      state.serienZuruecksetzen = false;
       state.aiWorkerCtx.letzteAnfrage = anfrage;
       state.aiReqSend = Date.now();
       state.aiWorker.postMessage(anfrage);
@@ -4636,7 +4688,8 @@ class PolicyNet {
     this.W2=this._rand(this.OUT*this.HID, he(this.HID));
     this.b2=new Float32Array(this.OUT);
     this.gamesPlayed=0; this.wins=0; this.lastResult=null;
-    this._gameBuffer=[]; this._trained=false;
+
+    this._gameBuffer=[];
     this._healthy=true; this._divergences=0;
     this.save(); this.dashUpdate();
     console.log('[PolicyNet] Zurückgesetzt.');
@@ -4988,6 +5041,10 @@ console.info(`Go – 囲碁 · © 2026 Hazeberry · PolyForm Noncommercial 1.0.0
          tip:'Q-Schwelle (aus KI-Sicht negativ) für die Aufgabe-Serie'},
         {key:'resignStreak', label:'Aufgabe-Serie', step:1, min:2, max:20,
          tip:'So viele KI-Züge in Folge mit Q ≤ -Schwelle → KI gibt auf. resignEnabled=0 in PARAMS schaltet ab.'},
+        {key:'resignKomi', label:'Aufgabe mit Komi (alle Züge todgeboren)', step:1, min:0, max:1,
+         tip:'Standard 1: Sind alle legalen Züge todgeboren, gibt die KI nur auf, wenn sie auch mit dem eingestellten Komi hinten liegt (Rohfläche, Flächenwertung); bei Gleichstand oder Führung passt sie. 0 = Komi zählt dabei nicht (Verhalten vor dem 22.12.2026). Bei Territory-Wertung gilt immer das Verhalten von 0. Tote, noch stehende Steine zählen als lebend, die KI kann also auch in verlorener Stellung passen. Kein Nachweis einer besseren Spielstärke (docs/resign-komi-aktivierung-vorabfestlegung.md).'},
+        {key:'resignVorschau', label:'Aufgabe nur bei Rückstand (Zählvorschau)', step:1, min:0, max:1,
+         tip:'VERSUCH, Standard 0 = aus. 1 = nach der Aufgabe-Serie gibt die KI (Stufe Schwer) nur auf, wenn sie nach der Zählvorschau mit Komi hinten liegt; sonst spielt sie weiter und prüft bei der nächsten Suche neu. Der Wert steht im Protokoll. Nur Flächenwertung, bei Territory ohne Wirkung. Rund drei Viertel der falschen Aufgaben bleiben, und verlorene Partien dauern selten deutlich länger. Die Vorschau erkennt Seki und Ko nicht. Gegen Menschen nicht gemessen (docs/resign-vorschau-vorabfestlegung.md).'},
         {key:'passNachGegnerpass', label:'Pass nach Gegnerpass', step:1, min:0, max:1,
          tip:'VERSUCH, Standard 0 = aus. 1 = die KI passt, wenn der Gegner gerade gepasst hat und die Zählvorschau in der eingestellten Wertung einen klaren, geklärten Vorsprung zeigt. Kein Sicherheitsnachweis (Seki/Ko, unbewiesene Gruppen) und keine Aussage, ob weitere Züge sinnvoll wären. docs/passregel-versuch.md'},
         {key:'passMarge', label:'Pass-Marge (Punkte)', step:5, min:5, max:200,
@@ -5424,7 +5481,6 @@ console.info(`Go – 囲碁 · © 2026 Hazeberry · PolyForm Noncommercial 1.0.0
 })();
 </script>
 <script>
-window.addEventListener('pagehide', () => { if (typeof kiTrainingAbschliessen === 'function') kiTrainingAbschliessen(); });
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('sw.js').catch(e => console.warn('[PWA] Service Worker nicht registriert:', e));
