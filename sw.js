@@ -22,10 +22,17 @@ const APP_FILES = [
   'icons/apple-touch-icon.png',
 ];
 
+/* Adressen der App-Dateien; './' und 'index.html' sind dieselbe Seite */
+const START = new URL('./', self.location).href;
+const APP_SEITE = new URL('index.html', START).href;
+const APP_URLS = new Set(APP_FILES.map(f => new URL(f, START).href));
+
 self.addEventListener('install', event => {
   event.waitUntil(
     caches.open(APP_CACHE)
-      .then(cache => cache.addAll(APP_FILES))
+      /* 'reload' geht am HTTP-Cache vorbei: GitHub Pages erlaubt Browsern, Dateien
+         zehn Minuten lang wiederzuverwenden, sonst käme die alte Fassung in den neuen Cache */
+      .then(cache => cache.addAll(APP_FILES.map(f => new Request(f, { cache: 'reload' }))))
       .then(() => self.skipWaiting())
   );
 });
@@ -43,19 +50,21 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const req = event.request;
   if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
+  /* Nur App-Dateien (auch mit ?query). Alles andere lädt der Browser selbst, z. B. LICENSE.md:
+     sonst landete ein solcher Seitenaufruf im Cache der App und erschiene beim nächsten Start */
+  const adresse = new URL(req.url);
+  const url = adresse.origin + adresse.pathname;
+  if (!APP_URLS.has(url)) return;
 
-  /* Seitenaufrufe (auch mit ?query) landen immer auf der gecachten index.html */
-  const key = req.mode === 'navigate' ? new URL('index.html', self.registration.scope).href : req;
+  const key = url === START ? APP_SEITE : url;
   event.respondWith(caches.open(APP_CACHE).then(cache =>
     cache.match(key).then(cached => {
-      const network = fetch(req)
+      const network = fetch(key, { cache: 'no-cache' })
         .then(response => {
-          if (response && response.ok) cache.put(key, response.clone());
+          if (response.ok) cache.put(key, response.clone());
           return response;
         })
-        .catch(() => cached);
+        .catch(() => cached || Response.error());
       if (cached) {
         event.waitUntil(network);
         return cached;
